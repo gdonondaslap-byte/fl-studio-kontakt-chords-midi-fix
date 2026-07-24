@@ -1,0 +1,105 @@
+"""
+Kontakt Chord Cleanup
+
+Performs the cleanup used after burning Kontakt Chords Tool MIDI:
+  1. Quantizes note starts.
+  2. Removes shorter duplicate notes that land on the same pitch and start.
+  3. Extends each chord only to the beginning of the next chord.
+
+If any notes are selected, only selected notes are processed.
+Otherwise, all notes in the Piano Roll are processed.
+"""
+
+import flpianoroll as flp
+
+
+def createDialog() -> flp.ScriptDialog:
+    form = flp.ScriptDialog(
+        "Kontakt Chord Cleanup",
+        "Quantizes the burned notes, removes duplicate trigger notes, "
+        "and extends each chord to the next chord start."
+    )
+    form.addInputKnobInt(
+        "Steps per beat",
+        4,
+        1,
+        16,
+        hint="4 = sixteenth-note grid; 2 = eighth notes; 1 = quarter notes"
+    )
+    return form
+
+
+def _selected_scope():
+    count = flp.score.noteCount
+    use_selection = any(
+        flp.score.getNote(i).selected for i in range(count)
+    )
+    return count, use_selection
+
+
+def apply(form: flp.ScriptDialog) -> None:
+    steps_per_beat = max(1, int(form.getInputValue("Steps per beat")))
+    grid_ticks = max(1, int(round(flp.score.PPQ / steps_per_beat)))
+
+    original_count, use_selection = _selected_scope()
+
+    # Quick Quantize: move starts to the nearest chosen grid line while
+    # preserving each note's length.
+    for i in range(original_count):
+        note = flp.score.getNote(i)
+        if use_selection and not note.selected:
+            continue
+        note.time = int(round(note.time / grid_ticks) * grid_ticks)
+
+    # After quantizing, the tiny sacrificial trigger and the real chord note
+    # land together. For each identical pitch/start/color, retain the longest
+    # note and remove the shorter overlapping trigger(s).
+    winners = {}
+    delete_indexes = []
+
+    for i in range(original_count):
+        note = flp.score.getNote(i)
+        if use_selection and not note.selected:
+            continue
+
+        key = (note.time, note.number, note.color)
+        if key not in winners:
+            winners[key] = i
+            continue
+
+        winner_index = winners[key]
+        winner = flp.score.getNote(winner_index)
+
+        if note.length > winner.length:
+            delete_indexes.append(winner_index)
+            winners[key] = i
+        else:
+            delete_indexes.append(i)
+
+    for i in sorted(set(delete_indexes), reverse=True):
+        flp.score.deleteNote(i)
+
+    # Re-read the score after deletion. Treat every shared start time as one
+    # chord group, then make the whole group end at the next group's start.
+    remaining_count = flp.score.noteCount
+    applicable_indexes = []
+
+    for i in range(remaining_count):
+        note = flp.score.getNote(i)
+        if use_selection and not note.selected:
+            continue
+        applicable_indexes.append(i)
+
+    chord_starts = sorted({
+        flp.score.getNote(i).time for i in applicable_indexes
+    })
+    next_start = {
+        chord_starts[i]: chord_starts[i + 1]
+        for i in range(len(chord_starts) - 1)
+    }
+
+    for i in applicable_indexes:
+        note = flp.score.getNote(i)
+        if note.time in next_start:
+            note.length = max(1, next_start[note.time] - note.time)
+

@@ -1,0 +1,74 @@
+"""
+Kontakt Double Trigger
+
+Splits every applicable trigger note into:
+  1. a very short sacrificial trigger, and
+  2. a second note that continues for the remainder of the original note,
+     minus a tiny gap at the end.
+
+If any notes are selected, only selected notes are processed.
+Otherwise, every qualifying note in the Piano Roll is processed.
+"""
+
+import flpianoroll as flp
+
+
+def createDialog() -> flp.ScriptDialog:
+    form = flp.ScriptDialog(
+        "Kontakt Double Trigger",
+        "Adds a minimal retrigger at the beginning of every applicable note "
+        "and removes a tiny section from its end. "
+        "Select notes first to limit the operation to that area."
+    )
+    form.addInputKnobInt(
+        "First trigger length",
+        1,
+        1,
+        24,
+        hint="Ticks (1 is the smallest)"
+    )
+    form.addInputKnobInt(
+        "End gap",
+        1,
+        1,
+        24,
+        hint="Ticks removed from the end (1 is the smallest)"
+    )
+    return form
+
+
+def apply(form: flp.ScriptDialog) -> None:
+    trigger_ticks = max(1, int(form.getInputValue("First trigger length")))
+    end_gap_ticks = max(1, int(form.getInputValue("End gap")))
+
+    original_count = flp.score.noteCount
+    use_selection = any(
+        flp.score.getNote(i).selected for i in range(original_count)
+    )
+
+    notes_to_add = []
+
+    for i in range(original_count):
+        note = flp.score.getNote(i)
+
+        if use_selection and not note.selected:
+            continue
+        if note.length <= (trigger_ticks + end_gap_ticks):
+            continue
+
+        original_length = note.length
+
+        # Keep the original note as the tiny first trigger.
+        note.length = trigger_ticks
+
+        # The clone starts immediately afterward and preserves every other
+        # property: pitch, velocity, color/MIDI channel, pan, fine pitch, etc.
+        second_trigger = note.clone()
+        second_trigger.time = note.time + trigger_ticks
+        second_trigger.length = (
+            original_length - trigger_ticks - end_gap_ticks
+        )
+        notes_to_add.append(second_trigger)
+
+    for note in notes_to_add:
+        flp.score.addNote(note)
